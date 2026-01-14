@@ -41,16 +41,25 @@ Current pain points with existing solutions (DeepL + Claude):
 
 #### Template System
 - **File-based templates**: Templates are stored as files, not embedded in code
-- **Jinja-like syntax**: Templates use `{{variable_name}}` placeholders for dynamic content
+- **Tera templating engine**: Full Jinja2-like syntax with conditionals, loops, filters, and defaults
+- **Reserved variable**: `{{input}}` is always auto-filled from clipboard/selected text
 - **Two storage locations**:
   - **Default templates**: Shipped with the app in the repository (easily version-controlled, updatable)
   - **User templates**: Stored in user's application data directory (survive app updates)
 - **Variable handling**:
-  - App scans template for `{{variable}}` patterns on execution
-  - When "Run" is clicked, if variables are detected, a modal appears
+  - App parses template using Tera to extract variables
+  - `{{input}}` is automatically filled from clipboard (reserved, never prompts)
+  - When "Run" is clicked, if other variables are detected, a modal appears
   - User fills in variable values in the modal
   - Values are substituted into template
   - User can still edit the final prompt before sending (optional, for advanced use)
+
+#### Tera Features Available
+- **Variables with defaults**: `{{ var | default(value="default text") }}`
+- **Conditionals**: `{% if var %}...{% elif %}...{% else %}...{% endif %}`
+- **Loops**: `{% for item in list %}...{% endfor %}`
+- **Filters**: `{{ text | upper }}`, `{{ text | trim }}`, `{{ text | length }}`, etc.
+- **Comments**: `{# This is a comment #}`
 
 #### Default Templates (v1)
 1. **Simple correction** (default): Basic grammar, spelling, and clarity improvements
@@ -61,14 +70,35 @@ Templates are plain text files with:
 - A metadata header (name, description, variables list)
 - The prompt body with `{{variable}}` placeholders
 
-Example template file (`email.txt`):
+Example template file (`simple.tera`):
+```
+---
+name: Simple Correction
+description: Basic grammar, spelling, and clarity improvements
+---
+
+You are an expert editor. Improve the following text.
+
+## Guidelines
+- Fix grammar, spelling, and punctuation
+- Improve clarity and flow
+- Keep the original tone and intent
+- Make conservative edits
+- Do not use markdown formatting in the output
+
+## Text to Improve
+{{ input }}
+
+Provide only the improved text, without explanation or commentary.
+```
+
+Example template with additional variables (`email.tera`):
 ```
 ---
 name: Professional Email
 description: Improve email responses with context from the original message
 variables:
   - original_email: The email you are responding to
-  - draft_response: Your draft reply to improve
 ---
 
 You are an experienced communication specialist. Review and improve this email response.
@@ -82,16 +112,31 @@ You are an experienced communication specialist. Review and improve this email r
 - Do not add commitments or information not in the draft
 - Do not use markdown formatting in the output
 
+{% if original_email %}
 ## Original Email
-{{original_email}}
+{{ original_email }}
+{% endif %}
 
 ## Draft Response
-{{draft_response}}
+{{ input }}
 
 Provide only the improved email text, without explanation or commentary.
 ```
 
 Note: Unlike chat-based tools, this app doesn't need templates to request analysis or change summaries—the diff visualization handles that automatically.
+
+#### Template Management (In-App)
+Users can manage templates directly within the app:
+- **View**: List all templates (default + user)
+- **Create**: Add new user templates via in-app editor
+- **Edit**: Modify existing user templates
+- **Delete**: Remove user templates (default templates cannot be deleted)
+- **Preview**: See rendered template with sample variables
+
+The in-app editor provides:
+- Syntax highlighting for Tera templates
+- Variable extraction preview (shows which variables will be prompted)
+- Validation before save (checks for Tera syntax errors)
 
 ### 4. Iterative Refinement
 - On-demand refinement input (keeps UI clean when not needed)
@@ -101,29 +146,43 @@ Note: Unlike chat-based tools, this app doesn't need templates to request analys
 
 ### 5. Multi-LLM Support
 - Support for multiple LLM providers:
-  - Ollama (local models)
+  - Ollama (local models) - **auto-discovered** from running Ollama instance
   - OpenAI-compatible endpoints
   - Anthropic
   - Google
 - Model selection is a **separate UI element** (not per-template)
 - Model selection is not prominent—users don't change it often
 - Configuration done in Settings
+- **Ollama auto-discovery**: App queries local Ollama for available models and shows them alongside cloud models
+- **No special offline handling**: Cloud providers fail gracefully with clear error when offline
 
-### 6. Accept/Reject Changes
+### 6. Long Text Handling
+- App estimates token count for input text
+- When text approaches or exceeds model's token limit:
+  - Show warning with estimated token count vs. model limit
+  - Option to proceed (text will be truncated to fit)
+- Token limits stored per model in configuration
+- Truncation happens at word boundaries to avoid mid-word cuts
+
+### 7. Accept/Reject Changes
 - **V1**: Global accept/reject for entire suggestion
 - Simple "Accept all" and "Copy result" buttons
 
-### 7. Settings
+### 8. Settings
 - Accessible via gear icon or keyboard shortcut
 - **LLM Configuration**:
   - Provider selection (Ollama, OpenAI-compatible, Anthropic, Google)
   - Model selection per provider
   - API keys / endpoint URLs
+  - Ollama models auto-discovered from running instance
+- **Template Management**: Create, edit, delete user templates (in-app editor)
 - **Default task**: Which template runs automatically on paste
 - **Hotkey configuration**: Customize global hotkey
+- **Debug logging**: Enabled by default, can be disabled (logs full requests/responses locally)
+- **Clear logs**: Option to clear debug logs
 - **Error log**: View history of errors with details
 
-### 8. Error Handling
+### 9. Error Handling
 - **Display**: Toast notification in corner of the screen
 - **Content**: Error message with as much detail as possible
 - **Color**: Distinct color (e.g., red/orange) to stand out
@@ -136,7 +195,7 @@ Note: Unlike chat-based tools, this app doesn't need templates to request analys
 1. User selects text in any application
 2. Presses global hotkey
 3. App opens with:
-   - Selected text pasted as `{{text}}` variable
+   - Selected text auto-fills the reserved `{{input}}` variable
    - Default task automatically running
    - Diff displayed when processing completes
 4. User reviews inline diff
@@ -147,12 +206,12 @@ Note: Unlike chat-based tools, this app doesn't need templates to request analys
 ### Primary Workflow (Desktop) - Template with Variables
 1. User selects text in any application
 2. Presses global hotkey
-3. App opens with selected text pasted
-4. User selects a template with variables (e.g., "Email")
+3. App opens with selected text auto-filling `{{input}}`
+4. User selects a template with additional variables (e.g., "Email")
 5. User clicks "Run"
-6. Modal appears with input fields for each variable:
+6. Modal appears with input fields for non-reserved variables:
    - `original_email`: [text area]
-   - `draft_response`: [text area, pre-filled with pasted text]
+   - (Note: `{{input}}` is already filled from clipboard, not shown in modal)
 7. User fills in variables and confirms
 8. LLM processes the complete prompt
 9. Diff displayed when processing completes
@@ -282,18 +341,16 @@ When a template with variables is run:
 ## Tech Stack
 
 ### Frontend
-- **Svelte 5**: Reactive UI framework
+- **Leptos**: Rust-based reactive UI framework (all-Rust stack)
 - **Tailwind CSS**: Utility-first styling
-- **Diff library**: TBD (research during technical design)
 
 ### Backend
 - **Rust**: Core logic and LLM integration
-- **Crates TBD**:
-  - HTTP client for API calls (reqwest)
-  - Async runtime (tokio)
-  - Serialization (serde)
-  - Diff algorithm implementation
-  - Template parsing (for `{{variable}}` extraction)
+- **Key crates**:
+  - **genai**: Multi-provider LLM abstraction (OpenAI, Anthropic, Google, Ollama)
+  - **tera**: Jinja2-like templating engine
+  - **similar**: Character-level diff algorithm
+  - **serde**: Serialization
 
 ### Platform
 - **Tauri**: Native desktop and mobile app framework
@@ -312,16 +369,22 @@ Support for multiple providers:
 - **User templates**: `<user-data-dir>/better-writing/templates/` (persists across updates)
 - **Settings**: `<user-data-dir>/better-writing/config.json`
 - **Error log**: `<user-data-dir>/better-writing/error.log`
+- **Debug log**: `<user-data-dir>/better-writing/debug.log` (full request/response logs, opt-out)
 
 ## Open Questions
 
-### Resolved (moved to Technical Design phase)
-- ~~Diff algorithm selection~~ → Research during technical design
+### Resolved
+- ~~Diff algorithm selection~~ → `similar` crate for character-level diffs
 - ~~Template shareability~~ → Lower priority roadmap item
+- ~~Offline mode~~ → No special handling; Ollama models auto-discovered in settings; cloud providers fail gracefully
+- ~~Long text handling~~ → Skip token estimation for v1; let API errors surface naturally
+- ~~Spell checker fallback~~ → No fallback; app requires LLM configuration
+- ~~Privacy/debugging~~ → Debug logging ON by default (opt-out); full request/response logs stored locally
+- ~~Template input handling~~ → Use Tera (Jinja2-like) templating; `{{input}}` is a reserved variable auto-filled from clipboard
+- ~~Frontend framework~~ → Leptos (all-Rust stack) instead of Svelte 5
+- ~~LLM provider abstraction~~ → Use `genai` crate (multi-provider support)
+- ~~Template management~~ → In-app CRUD for user templates
+- ~~Streaming~~ → No streaming for v1; wait for full response
 
 ### Still Open
-1. Should we support offline mode with local models only (via Ollama)?
-2. How to handle very long texts (character limits, chunking)?
-3. Should we include a built-in spell checker as fallback when no LLM is configured?
-4. Privacy considerations: Should text processing be logged/stored locally for debugging?
-5. Should the simple correction template have a `{{text}}` variable or automatically use clipboard content?
+None - ready to proceed to Phase 3 (Implementation Planning)
